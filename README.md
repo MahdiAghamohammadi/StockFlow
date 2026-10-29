@@ -1,58 +1,52 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# StockFlow
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+An API-first inventory and order management modular monolith. PR 01 provides infrastructure only: Laravel 13, PHP 8.5, PostgreSQL 17, Redis, Sanctum 4, Pest 5 and Pint. No business modules or authentication flows are implemented.
 
-## About Laravel
+## Development setup
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+Requirements: Docker Engine and Docker Compose v2.23.1+ (inline configs). No host PHP or Node installation is required.
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
-
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
-
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
-
-```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+```sh
+cp .env.example .env
+# Set DB_PASSWORD to a local password in .env (never commit it).
+# If needed, set LOCAL_UID and LOCAL_GID to your host user/group IDs.
+docker compose build
+docker compose up -d postgres redis
+docker compose run --rm app composer install --no-interaction
+docker compose run --rm app php artisan key:generate --no-interaction
+docker compose run --rm app php artisan migrate --no-interaction
+docker compose up -d
+curl --fail localhost:8080/api/v1/health
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+The API returns `{"data":{"status":"ok"}}`. This is public application liveness, not database/Redis readiness; it exposes no diagnostics. All services have health checks. Only Nginx is published, bound to loopback. Override APP_PORT if 8080 is occupied. Source is bind-mounted; PHP runs as the configured host UID/GID. This image is for development, not production.
 
-## Contributing
+```sh
+docker compose ps
+docker compose logs -f app nginx
+docker compose exec app php artisan migrate --no-interaction
+docker compose down
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+PostgreSQL and Redis data persist in named volumes. `docker compose down --volumes` permanently deletes that local data. Redis is installed/configured but application cache, sessions and queues use file/file/sync defaults until needed.
 
-## Code of Conduct
+## Tests and formatting
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+Use a separate disposable PostgreSQL database. Never point tests at development or production data: database tests refresh the schema.
 
-## Security Vulnerabilities
+```sh
+cp .env.testing.example .env.testing
+# Set DB_PASSWORD to match .env.
+docker compose exec postgres sh -c 'createdb -U "$POSTGRES_USER" stockflow_testing'
+docker compose exec app php artisan key:generate --env=testing --no-interaction
+docker compose exec app php artisan test --compact
+docker compose exec app vendor/bin/pint
+```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+PHPUnit forces the PostgreSQL connection and `stockflow_testing` database, overriding Compose development database values. On a host PHP 8.5 installation with pdo_pgsql, use a reachable DB_HOST and run `composer install`, `php artisan test --compact`, and `vendor/bin/pint`. CI validates Composer, checks Pint formatting, runs migrations and the full Pest suite against PostgreSQL. Redis and frontend builds are not required for tests.
 
-## License
+## Architecture
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Routes are versioned under `/api/v1`; controllers live in `App\Http\Controllers\Api\V1`. Successful health responses use a `data` envelope. API exceptions render as JSON. Sanctum is installed with its configuration and token migration; login, token issuance, authorization and user endpoints belong to PR 02. Existing Laravel scaffold files are retained; no frontend work is introduced and setup does not require Node.
+
+PostgreSQL is the canonical development and integration database, chosen over the initial MySQL stack entry to follow the explicit Compose/CI requirement and support future row-lock testing. See [planned module boundaries](docs/architecture.md). Prefer Laravel conventions, thin controllers and concrete services only when business behavior requires them.
