@@ -33,6 +33,21 @@ class UserFactory extends Factory
         ];
     }
 
+    public function administrator(): static
+    {
+        return $this->afterCreating(fn (User $user) => $user->assignRole('admin'));
+    }
+
+    public function staff(): static
+    {
+        return $this->afterCreating(fn (User $user) => $user->assignRole('staff'));
+    }
+
+    public function inactive(): static
+    {
+        return $this->state(fn (): array => ['is_active' => false]);
+    }
+
     /**
      * Indicate that the model's email address should be unverified.
      */
