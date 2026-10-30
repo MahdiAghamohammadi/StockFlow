@@ -2,6 +2,21 @@
 
 An API-first inventory and order management modular monolith. Laravel 13, PHP 8.5, PostgreSQL 17, Redis, Sanctum 4, Spatie Permission 8, Pest 5 and Pint. The API includes authentication/RBAC, catalog and warehouses, transactional inventory, order reservations/lifecycle, safe keyed retries, request correlation and dependency readiness.
 
+## Features at a glance
+
+| Module | Implemented behavior |
+| --- | --- |
+| Identity | Sanctum tokens, active-user checks, policy-backed permissions, protected system roles and last-admin rules |
+| Catalog | Categories, decimal-priced products, immutable normalized SKUs, warehouses and immutable codes |
+| Inventory | Whole-unit stock-in/out, atomic warehouse transfers, balances and append-only API movement history |
+| Orders | Price/name/SKU snapshots, immediate reservations, confirm/fulfill/cancel transitions and order-linked movements |
+| Safe retries | Optional transactional Idempotency-Key on stock adjustments, transfers and order creation |
+| API operations | Pagination/filters, safe correlated errors, server request IDs, liveness and PostgreSQL readiness |
+
+The core engineering choices are PostgreSQL row locks and constraints, atomic balance/history writes, exact decimal arithmetic, and one owner for inventory mutations. OrderService delegates stock changes to InventoryService; IdempotencyService wraps successful business writes and their response in the same database transaction. Product locks serialize competing stock decisions, including first-time balance creation. Multi-product operations lock products in ascending ID order; transitions lock the order first. These choices favor straightforward correctness over high throughput for one busy product.
+
+The project uses conventional Laravel folders and one database rather than a module framework. [API contracts and curl workflows](docs/api.md), [architecture and locking decisions](docs/architecture.md), and [interview notes](docs/interview-notes.md) provide progressively deeper explanations.
+
 ## Development setup
 
 Requirements: Docker Engine and Docker Compose v2.23.1+ (inline configs). No host PHP or Node installation is required.
@@ -39,22 +54,23 @@ cp .env.testing.example .env.testing
 # Set DB_PASSWORD to match .env.
 docker compose exec postgres sh -c 'createdb -U "$POSTGRES_USER" stockflow_testing'
 docker compose exec app php artisan key:generate --env=testing --no-interaction
+docker compose exec app php artisan test --compact tests/Feature/StockFlowWorkflowTest.php
 docker compose exec app php artisan test --compact
-docker compose exec app vendor/bin/pint
+docker compose exec app vendor/bin/pint --test
+docker compose exec app composer validate --strict
 ```
 
-PHPUnit sets both environment and server variables for PostgreSQL and `stockflow_testing`; a test lifecycle guard checks both the resolved connection and actual PostgreSQL database name before database traits run. Do not run multiple test processes against this same database. On a host PHP 8.5 installation with pdo_pgsql, use a reachable DB_HOST and run `composer install`, `php artisan test --compact`, and `vendor/bin/pint`. CI validates Composer, checks Pint formatting, independently verifies the resolved PostgreSQL connection and actual database are stockflow_testing before migration, then runs migrations and the full sequential Pest suite. Redis and frontend builds are not required for tests.
+PHPUnit sets both environment and server variables for PostgreSQL and `stockflow_testing`; a test lifecycle guard checks both the resolved connection and actual PostgreSQL database name before database traits run. Run the suite sequentially: never use --parallel or run independent suites simultaneously against this database. Existing concurrency tests deliberately start guarded worker processes with managed fixtures. On a host PHP 8.5 installation with pdo_pgsql, use a reachable DB_HOST and run `composer install`, `php artisan test --compact`, and `vendor/bin/pint`. CI validates Composer, checks Pint formatting, independently verifies the resolved PostgreSQL connection and actual database are stockflow_testing before migration, then runs migrations and the full sequential Pest suite. Redis and frontend builds are not required for tests.
 
 ## Architecture
 
 Routes are versioned under `/api/v1`; controllers live in `App\Http\Controllers\Api\V1`. Successful responses use a `data` envelope. API errors use message, request_id, and validation errors where relevant; the matching X-Request-ID is generated server-side. Unexpected API exceptions are logged once with safe structured context, without exception messages, bodies or credentials. Sanctum personal access tokens authenticate API clients. Form Requests reject unexpected fields, resources explicitly select response fields, and policies use Spatie permissions with the `web` guard. Concrete services coordinate access management, product-first inventory locks, order reservations and atomic idempotency response storage. Existing Laravel scaffold files are retained; no frontend work is introduced and setup does not require Node.
 
-PostgreSQL is the canonical development and integration database, chosen over the initial MySQL stack entry to follow the explicit Compose/CI requirement and support future row-lock testing. See [module boundaries](docs/architecture.md). Prefer Laravel conventions, thin controllers and concrete services only when business behavior requires them.
-
+PostgreSQL is the canonical development and integration database. Its row locks, foreign keys, unique indexes and CHECK constraints enforce the same stock invariants in application use and integration tests. See [module boundaries](docs/architecture.md). Prefer Laravel conventions, thin controllers and concrete services only when business behavior requires them.
 
 ## Authentication and local administrator setup
 
-After pulling PR 02, install dependencies and run normal migrations and the idempotent role/permission seeder. The seeder creates no user accounts or passwords.
+After installing dependencies, run normal migrations and the additive role/permission seeder on your local database. The seeder creates no user accounts or passwords.
 
 ```sh
 docker compose exec app composer install --no-interaction
@@ -69,6 +85,28 @@ See [API endpoints, authorization and curl examples](docs/api.md) and [architect
 
 The email migration normalizes existing addresses. If legacy addresses collide after normalization, migration fails rather than discarding an account; resolve the collision before retrying a normal migration. Never use `migrate:fresh` against development or production.
 
+## A short API workflow
+
+After local registration and administrator bootstrap, use the bearer token for this sequence. All paths below start with /api/v1; the [curl walkthrough](docs/api.md#curl-workflows) supplies complete commands.
+
+1. POST /categories, POST /products with price `"19.99"`, and POST /warehouses twice.
+2. POST /inventory/stock-in with quantity 20 and a new Idempotency-Key. Retry with the same key/body: stock stays at 20 and the movement ID is unchanged.
+3. POST /orders for 6 units with another key. The pending order totals `"119.94"`; physical=20, reserved=6, available=14. Retrying returns the same order and preserves the reservation.
+4. POST /orders/{order}/confirm, then /fulfill. Physical becomes 14, reserved becomes 0, and one order-linked out movement records 6 units.
+5. POST /inventory/transfers for 4 units with a fresh key. The source holds 10, the destination 4; two movements share a transfer UUID. A same-key retry changes nothing.
+6. GET /inventory/balances, /inventory/movements and /orders/{order} to inspect the result. Responses carry X-Request-ID; failures include the matching request_id.
+
+[StockFlowWorkflowTest.php](tests/Feature/StockFlowWorkflowTest.php) exercises this sequence through Laravel's HTTP kernel using real Sanctum tokens and PostgreSQL. It also checks decimal snapshots, correlated failures and permission denials. It does not bypass controllers by calling business services directly, and it is not a deployed-server/network test. Existing focused suites separately cover rollback, deletion protection, terminal transitions and real PostgreSQL worker contention.
+
+## Honest limitations and next steps
+
+- This is a portfolio backend with a development Docker environment; no production deployment, benchmark or exhaustive concurrency test is claimed.
+- Quantities are whole units. Orders use one warehouse and have no edit/delete API, reservation expiration, payments, shipments or returns.
+- Product-level locking limits throughput for hot products. Measure contention and realistic workload behavior before considering finer-grained locking or indexes.
+- Idempotency is opt-in and records have indefinite retention. A future retry-window/cleanup policy must account for keys becoming reusable after deletion.
+- Tokens currently have no automatic expiry. Production use needs a token/revocation policy, verified backup restoration, appropriate proxy/TLS configuration, shared rate-limit storage for multiple instances and a long-running authorization lifecycle review where applicable.
+- Readiness checks database connectivity only, not migration currency or every operational dependency. Redis is present but currently optional for business correctness.
+
 ## Production configuration and deployment safety
 
 The supplied bind-mounted Docker image is for development. No production deployment is performed by this repository workflow. Serve only public/ over HTTPS; keep .env, storage logs, source and credentials outside the public document root. The runtime must be able to write storage/ and bootstrap/cache/.
@@ -77,7 +115,7 @@ The supplied bind-mounted Docker image is for development. No production deploym
 - Provision a strong APP_KEY once through your secret-management process and retain it across releases. Do not regenerate it on each deployment or commit it. Keep database credentials and any generated tokens out of logs, build artifacts, shell history and Git.
 - Use PostgreSQL 17 with protected network access, suitable connection timeouts/TLS and least-privilege runtime credentials. Verify the resolved production database identity before a release migration. Tests must use a separate disposable stockflow_testing database and separate access credentials; never grant CI access to production. DB_URL can override individual DB settings, so inspect configuration precedence.
 - Keep existing logging channels. LOG_CHANNEL=stderr is suitable for container log capture; daily files are another available option with rotation. Use LOG_LEVEL=warning or error as appropriate, retain logs under an explicit access/retention policy, and do not add request-body/header dumps. API reports intentionally omit SQL, exception messages and stack traces to avoid embedded secrets; use request ID, route and exception class to investigate. Console/non-API exception reporting retains Laravel defaults.
-- If a production load balancer terminates TLS, explicitly configure Laravel trusted proxies for that infrastructure in bootstrap/app.php. Trust only actual proxy addresses/CIDRs and the forwarded headers it controls; the proxy must discard spoofed client forwarding headers. Do not trust every source by default. There is no invented TRUSTED_PROXIES environment setting in this project.
+- If a production load balancer terminates TLS, explicitly configure Laravel trusted proxies for that infrastructure in bootstrap/app.php. Trust only actual proxy addresses/CIDRs and the forwarded headers it controls; the proxy must discard spoofed client forwarding headers. Do not trust every source by default. Configure proxy trust through Laravel middleware configuration.
 - Redis is currently optional for business correctness. Existing file cache supports one-instance rate limits; use an appropriately shared cache if deploying multiple API instances. The Spatie permission cache remains explicitly array, independent of CACHE_STORE. Long-running containers/Octane require a separate authorization lifecycle review. Tokens currently have no automatic expiry; define an operational token/revocation policy before public use.
 
 A release operator should back up the database and verify restore procedures first. Use a controlled maintenance window or an atomic release process so new endpoints cannot receive traffic before schema and permission grants are ready. Install production dependencies with `composer install --no-dev --prefer-dist --no-interaction --optimize-autoloader`, supply the correct environment, and never reuse configuration caches built for another environment.
