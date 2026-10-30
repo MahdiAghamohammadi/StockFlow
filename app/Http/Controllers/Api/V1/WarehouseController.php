@@ -8,6 +8,7 @@ use App\Http\Requests\StoreWarehouseRequest;
 use App\Http\Requests\UpdateWarehouseRequest;
 use App\Http\Resources\WarehouseResource;
 use App\Models\Warehouse;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
@@ -59,7 +60,14 @@ class WarehouseController extends Controller
     public function destroy(Warehouse $warehouse): Response
     {
         Gate::authorize('delete', $warehouse);
-        $warehouse->delete();
+        try {
+            DB::transaction(fn () => $warehouse->delete());
+        } catch (QueryException $exception) {
+            if ($exception->getCode() !== '23503') {
+                throw $exception;
+            }
+            abort(409, 'Cannot delete a warehouse referenced by inventory data.');
+        }
 
         return response()->noContent();
     }

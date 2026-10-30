@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CategoryController;
 use App\Http\Controllers\Api\V1\HealthController;
+use App\Http\Controllers\Api\V1\InventoryController;
 use App\Http\Controllers\Api\V1\PermissionController;
 use App\Http\Controllers\Api\V1\ProductController;
 use App\Http\Controllers\Api\V1\RoleController;
@@ -58,6 +59,13 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
         Route::patch('products/{product}', [ProductController::class, 'update'])->name('products.update');
         Route::apiResource('warehouses', WarehouseController::class)->except('update');
         Route::patch('warehouses/{warehouse}', [WarehouseController::class, 'update'])->name('warehouses.update');
+        Route::prefix('inventory')->name('inventory.')->group(function (): void {
+            Route::post('stock-in', [InventoryController::class, 'stockIn'])->name('stock-in');
+            Route::post('stock-out', [InventoryController::class, 'stockOut'])->name('stock-out');
+            Route::post('transfers', [InventoryController::class, 'transfer'])->name('transfers');
+            Route::get('balances', [InventoryController::class, 'balances'])->name('balances');
+            Route::get('movements', [InventoryController::class, 'movements'])->name('movements');
+        });
         Route::get('users', [UserController::class, 'index'])->name('users.index');
         Route::get('users/{user}', [UserController::class, 'show'])->name('users.show');
         Route::patch('users/{user}', [UserController::class, 'update'])->name('users.update');

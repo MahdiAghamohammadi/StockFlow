@@ -8,6 +8,7 @@ use App\Http\Requests\StoreProductRequest;
 use App\Http\Requests\UpdateProductRequest;
 use App\Http\Resources\ProductResource;
 use App\Models\Product;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
@@ -62,7 +63,14 @@ class ProductController extends Controller
     public function destroy(Product $product): Response
     {
         Gate::authorize('delete', $product);
-        $product->delete();
+        try {
+            DB::transaction(fn () => $product->delete());
+        } catch (QueryException $exception) {
+            if ($exception->getCode() !== '23503') {
+                throw $exception;
+            }
+            abort(409, 'Cannot delete a product referenced by inventory data.');
+        }
 
         return response()->noContent();
     }

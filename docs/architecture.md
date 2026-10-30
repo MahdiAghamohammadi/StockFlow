@@ -2,7 +2,7 @@
 
 StockFlow is an API-first modular monolith on Laravel 13 and PHP 8.5. PostgreSQL is the canonical database for development and integration tests, including future transaction and row-lock behavior. Redis is available but business correctness does not yet depend on it.
 
-## Planned bounded modules
+## Module boundaries
 
 | Module | Owns | Boundary |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ StockFlow is an API-first modular monolith on Laravel 13 and PHP 8.5. PostgreSQL
 | Orders | Order lifecycle and order lines | Requests reservation/release/fulfilment through Inventory behavior. |
 | Identity | Users, tokens and access policies | Authenticates through Sanctum and authorizes module operations. |
 
-Catalog, Inventory and Orders remain planned boundaries. PR 02 implements Identity behavior in conventional Laravel folders; no module directory framework is introduced. Start in conventional Laravel folders and introduce module-specific organization when real behavior warrants it. Modules may share one PostgreSQL database; transactions and constraints enforce consistency. Avoid duplicating stock logic in Orders or modifying Inventory tables directly from another module. Design concurrency controls when stock operations are introduced and verify them against PostgreSQL, not SQLite.
+PR 02 implements Identity, PR 03 implements Catalog and warehouses, and PR 04 adds Inventory balances and movements. Orders and reservations remain planned. These use conventional Laravel folders; no module directory framework is introduced. Start in conventional Laravel folders and introduce module-specific organization when real behavior warrants it. Modules may share one PostgreSQL database; transactions and constraints enforce consistency. Avoid duplicating stock logic in Orders or modifying Inventory tables directly from another module. Design concurrency controls when stock operations are introduced and verify them against PostgreSQL, not SQLite.
 
 ## HTTP and application boundaries
 
@@ -30,3 +30,13 @@ Email is normalized before validation and assignment, protected by a unique inde
 Default file cache supports the single-instance development rate limits; deployments with multiple application instances should use a shared cache for rate-limit state. Redis remains available without changing Docker infrastructure. Keep strict validation, authorization and feature tests with each subsequent behavior. Use PostgreSQL integration tests and disposable test databases; use Redis only when an explicit cache or queue requirement arises. No frontend, tenancy, microservices or payment integration is planned here.
 
 Permission changes do not retroactively cancel an in-flight request that has already authorized an operation; request-local caching does not promise instantaneous revocation inside every running request. Long-running queue workers and Octane may reuse containers, registrars, stores and model relations, and require a separate lifecycle review before they perform authorization. The array-store choice alone is not that review. Focused tests check store selection, fresh-container revocation visibility, late writes confined to an older array store, and fresh-context behavior after rollback. Those fresh-container tests share the isolated test transaction's PDO so fixtures remain visible without committing them; they do not reproduce the original concurrent shared-cache race or simulate concurrent production commits.
+
+## Inventory (PR 04)
+
+InventoryService owns stock-in, stock-out and transfers. Quantities are whole units represented by PHP integers and PostgreSQL BIGINT; write APIs require positive JSON integers up to 9223372036854775807. Fractional units require a separate design decision. Balances are created on demand, and a missing balance means zero stock. PostgreSQL enforces nonnegative balances, positive movement quantities and one balance per product/warehouse pair.
+
+Every write starts a transaction and locks the product row with SELECT FOR UPDATE before accessing balances. It then holds shared locks on active warehouses in ID order and locks existing balance rows. Product-level serialization also protects the first creation of a missing balance. This limits throughput for high-volume products but keeps concurrency simple and correct. Balance changes and movement inserts commit together; transfers write an outgoing and incoming movement sharing a UUID. Stock shortages and balance overflow return 409 without changes. Inactive products or warehouses return 422.
+
+Movement history is append-only through the API: no movement update/delete or direct balance-write endpoints exist. Restrictive foreign keys prevent deleting products, warehouses or creator users referenced by inventory history; product and warehouse deletion conflicts return 409, including references from zero balances. Existing movements remain readable after product/warehouse deactivation. Creator users remain nonnullable because this project has no user-deletion operation.
+
+Client retries may repeat a stock operation. Idempotency keys are deferred to PR 06. Reservations, fractional quantities, costing and orders are outside this PR.
