@@ -10,31 +10,38 @@ use App\Http\Resources\StockBalanceResource;
 use App\Http\Resources\StockMovementResource;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
+use App\Services\IdempotencyService;
 use App\Services\InventoryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 class InventoryController extends Controller
 {
-    public function stockIn(StockAdjustmentRequest $request, InventoryService $inventory): StockMovementResource
+    public function stockIn(StockAdjustmentRequest $request, InventoryService $inventory, IdempotencyService $idempotency): JsonResponse
     {
-        $movement = $inventory->stockIn($request->user(), $request->integer('product_id'), $request->integer('warehouse_id'), $request->integer('quantity'));
+        return $idempotency->execute($request, function () use ($request, $inventory): JsonResponse {
+            $movement = $inventory->stockIn($request->user(), $request->integer('product_id'), $request->integer('warehouse_id'), $request->integer('quantity'));
 
-        return new StockMovementResource($movement->load(['product', 'warehouse']));
+            return (new StockMovementResource($movement->load(['product', 'warehouse'])))->response($request);
+        });
     }
 
-    public function stockOut(StockAdjustmentRequest $request, InventoryService $inventory): StockMovementResource
+    public function stockOut(StockAdjustmentRequest $request, InventoryService $inventory, IdempotencyService $idempotency): JsonResponse
     {
-        $movement = $inventory->stockOut($request->user(), $request->integer('product_id'), $request->integer('warehouse_id'), $request->integer('quantity'));
+        return $idempotency->execute($request, function () use ($request, $inventory): JsonResponse {
+            $movement = $inventory->stockOut($request->user(), $request->integer('product_id'), $request->integer('warehouse_id'), $request->integer('quantity'));
 
-        return new StockMovementResource($movement->load(['product', 'warehouse']));
+            return (new StockMovementResource($movement->load(['product', 'warehouse'])))->response($request);
+        });
     }
 
-    public function transfer(StockTransferRequest $request, InventoryService $inventory): JsonResponse
+    public function transfer(StockTransferRequest $request, InventoryService $inventory, IdempotencyService $idempotency): JsonResponse
     {
-        $movements = $inventory->transfer($request->user(), $request->integer('product_id'), $request->integer('from_warehouse_id'), $request->integer('to_warehouse_id'), $request->integer('quantity'));
+        return $idempotency->execute($request, function () use ($request, $inventory): JsonResponse {
+            $movements = $inventory->transfer($request->user(), $request->integer('product_id'), $request->integer('from_warehouse_id'), $request->integer('to_warehouse_id'), $request->integer('quantity'));
 
-        return StockMovementResource::collection($movements->load(['product', 'warehouse']))->response()->setStatusCode(201);
+            return StockMovementResource::collection($movements->load(['product', 'warehouse']))->response($request)->setStatusCode(201);
+        });
     }
 
     public function balances(InventoryIndexRequest $request): AnonymousResourceCollection

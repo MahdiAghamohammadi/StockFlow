@@ -8,15 +8,17 @@ use App\Http\Requests\OrderTransitionRequest;
 use App\Http\Requests\StoreOrderRequest;
 use App\Http\Resources\OrderResource;
 use App\Models\Order;
+use App\Services\IdempotencyService;
 use App\Services\OrderService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Gate;
 
 class OrderController extends Controller
 {
-    public function store(StoreOrderRequest $request, OrderService $orders): OrderResource
+    public function store(StoreOrderRequest $request, OrderService $orders, IdempotencyService $idempotency): JsonResponse
     {
-        return new OrderResource($orders->create($request->user(), $request->validated()));
+        return $idempotency->execute($request, fn (): JsonResponse => (new OrderResource($orders->create($request->user(), $request->validated())))->response($request));
     }
 
     public function index(OrderIndexRequest $request): AnonymousResourceCollection
