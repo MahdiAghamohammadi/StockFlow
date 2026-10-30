@@ -1,12 +1,18 @@
 <?php
 
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\CategoryController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\PermissionController;
+use App\Http\Controllers\Api\V1\ProductController;
 use App\Http\Controllers\Api\V1\RoleController;
 use App\Http\Controllers\Api\V1\UserController;
+use App\Http\Controllers\Api\V1\WarehouseController;
 use App\Http\Middleware\EnsureActiveUser;
+use App\Models\Category;
+use App\Models\Product;
 use App\Models\User;
+use App\Models\Warehouse;
 use Illuminate\Support\Facades\Route;
 use Spatie\Permission\Models\Role;
 
@@ -22,6 +28,22 @@ Route::bind('role', function (string $value): Role {
     return Role::findOrFail($value);
 });
 
+Route::bind('category', function (string $value): Category {
+    abort_unless(filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false, 404);
+
+    return Category::findOrFail($value);
+});
+Route::bind('product', function (string $value): Product {
+    abort_unless(filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false, 404);
+
+    return Product::findOrFail($value);
+});
+Route::bind('warehouse', function (string $value): Warehouse {
+    abort_unless(filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false, 404);
+
+    return Warehouse::findOrFail($value);
+});
+
 Route::prefix('v1')->name('api.v1.')->group(function (): void {
     Route::get('health', HealthController::class)->name('health');
     Route::post('auth/register', [AuthController::class, 'register'])->middleware('throttle:registration')->name('auth.register');
@@ -30,6 +52,12 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
     Route::middleware(['auth:sanctum', EnsureActiveUser::class])->group(function (): void {
         Route::get('auth/me', [AuthController::class, 'me'])->name('auth.me');
         Route::post('auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
+        Route::apiResource('categories', CategoryController::class)->except('update');
+        Route::patch('categories/{category}', [CategoryController::class, 'update'])->name('categories.update');
+        Route::apiResource('products', ProductController::class)->except('update');
+        Route::patch('products/{product}', [ProductController::class, 'update'])->name('products.update');
+        Route::apiResource('warehouses', WarehouseController::class)->except('update');
+        Route::patch('warehouses/{warehouse}', [WarehouseController::class, 'update'])->name('warehouses.update');
         Route::get('users', [UserController::class, 'index'])->name('users.index');
         Route::get('users/{user}', [UserController::class, 'show'])->name('users.show');
         Route::patch('users/{user}', [UserController::class, 'update'])->name('users.update');

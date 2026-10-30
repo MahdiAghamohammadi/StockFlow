@@ -77,7 +77,7 @@ test('system role permissions and names cannot be changed indirectly', function 
     $this->putJson('/api/v1/roles/'.$role->id, ['name' => 'renamed', 'permissions' => []], $this->bearerHeaders($admin))->assertConflict();
 
     expect($role->fresh()->name)->toBe('admin');
-    expect($role->fresh()->permissions->count())->toBe(8);
+    expect($role->fresh()->permissions->count())->toBe(count(config('access.permissions')));
 });
 
 test('last administrator role cannot be removed by another authorized user', function (): void {
@@ -128,7 +128,7 @@ test('unknown permission names privileged fields and invalid role payloads retur
     $this->assertDatabaseCount('roles', 2);
 })->with([
     'missing' => [[]], 'reserved name' => [['name' => 'ADMIN', 'permissions' => []]],
-    'unknown permission' => [['name' => 'custom', 'permissions' => ['products.create']]],
+    'unknown permission' => [['name' => 'custom', 'permissions' => ['unknown.permission']]],
     'guard injection' => [['name' => 'custom', 'permissions' => [], 'guard_name' => 'api']],
     'duplicate permission' => [['name' => 'custom', 'permissions' => ['users.view', 'users.view']]],
     'missing permissions' => [['name' => 'custom']],
@@ -176,7 +176,7 @@ test('only an administrator may assign the admin role even if all permissions we
 test('permission listing is authorized paginated and server controlled', function (): void {
     $admin = $this->administrator();
 
-    $this->getJson('/api/v1/permissions?per_page=3', $this->bearerHeaders($admin))->assertOk()->assertJsonCount(3, 'data')->assertJsonPath('meta.total', 8)
+    $this->getJson('/api/v1/permissions?per_page=3', $this->bearerHeaders($admin))->assertOk()->assertJsonCount(3, 'data')->assertJsonPath('meta.total', count(config('access.permissions')))
         ->assertJsonStructure(['data' => ['*' => ['id', 'name', 'guard_name']], 'links', 'meta']);
     expect(Permission::pluck('name')->sort()->values()->all())->toBe(collect(config('access.permissions'))->sort()->values()->all());
     $this->postJson('/api/v1/permissions', ['name' => 'new'], $this->bearerHeaders($admin))->assertMethodNotAllowed();

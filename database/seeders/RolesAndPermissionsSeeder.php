@@ -16,8 +16,8 @@ class RolesAndPermissionsSeeder extends Seeder
             foreach (config('access.permissions') as $name) {
                 Permission::findOrCreate($name, 'web');
             }
-            Role::findOrCreate('admin', 'web')->syncPermissions(config('access.permissions'));
-            Role::findOrCreate('staff', 'web')->syncPermissions(['users.view']);
+            Role::findOrCreate('admin', 'web')->givePermissionTo(config('access.permissions'));
+            Role::findOrCreate('staff', 'web')->givePermissionTo(['users.view']);
         });
         app(PermissionRegistrar::class)->forgetCachedPermissions();
     }

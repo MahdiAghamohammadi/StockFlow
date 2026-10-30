@@ -13,7 +13,7 @@ test('production seeding is idempotent and never creates a user account', functi
 
     $this->assertDatabaseCount('users', 0);
     $this->assertDatabaseCount('roles', 2);
-    $this->assertDatabaseCount('permissions', 8);
+    $this->assertDatabaseCount('permissions', count(config('access.permissions')));
 });
 
 test('local bootstrap promotes only the first existing active user', function (): void {

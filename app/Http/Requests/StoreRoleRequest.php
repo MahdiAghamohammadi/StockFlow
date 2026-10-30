@@ -29,7 +29,7 @@ class StoreRoleRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:100', 'regex:/^[a-z][a-z0-9_-]*$/', Rule::notIn(config('access.system_roles')), Rule::unique('roles', 'name')->where('guard_name', 'web')],
-            'permissions' => ['present', 'array', 'list', 'max:8'],
+            'permissions' => ['present', 'array', 'list', 'max:'.count(config('access.permissions'))],
             'permissions.*' => ['required', 'string', 'distinct', Rule::in(config('access.permissions')), Rule::exists('permissions', 'name')->where('guard_name', 'web')],
         ];
     }
