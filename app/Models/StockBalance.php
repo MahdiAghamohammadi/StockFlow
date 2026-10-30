@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['product_id', 'warehouse_id', 'quantity'])]
+#[Fillable(['product_id', 'warehouse_id', 'quantity', 'reserved_quantity'])]
 class StockBalance extends Model
 {
     /** @use HasFactory<StockBalanceFactory> */
@@ -16,7 +16,7 @@ class StockBalance extends Model
 
     protected function casts(): array
     {
-        return ['quantity' => 'integer'];
+        return ['quantity' => 'integer', 'reserved_quantity' => 'integer'];
     }
 
     public function product(): BelongsTo

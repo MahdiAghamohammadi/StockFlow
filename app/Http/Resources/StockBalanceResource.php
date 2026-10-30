@@ -15,6 +15,8 @@ class StockBalanceResource extends JsonResource
             'product_id' => $this->product_id,
             'warehouse_id' => $this->warehouse_id,
             'quantity' => $this->quantity,
+            'reserved_quantity' => $this->reserved_quantity,
+            'available_quantity' => $this->quantity - $this->reserved_quantity,
             'product' => new ProductResource($this->whenLoaded('product')),
             'warehouse' => new WarehouseResource($this->whenLoaded('warehouse')),
             'created_at' => $this->created_at?->toISOString(),

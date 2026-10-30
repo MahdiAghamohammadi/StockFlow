@@ -69,7 +69,7 @@ class ProductController extends Controller
             if ($exception->getCode() !== '23503') {
                 throw $exception;
             }
-            abort(409, 'Cannot delete a product referenced by inventory data.');
+            abort(409, 'Cannot delete a product referenced by inventory or order data.');
         }
 
         return response()->noContent();

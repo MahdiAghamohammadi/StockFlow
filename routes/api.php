@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\CategoryController;
 use App\Http\Controllers\Api\V1\HealthController;
 use App\Http\Controllers\Api\V1\InventoryController;
+use App\Http\Controllers\Api\V1\OrderController;
 use App\Http\Controllers\Api\V1\PermissionController;
 use App\Http\Controllers\Api\V1\ProductController;
 use App\Http\Controllers\Api\V1\RoleController;
@@ -11,6 +12,7 @@ use App\Http\Controllers\Api\V1\UserController;
 use App\Http\Controllers\Api\V1\WarehouseController;
 use App\Http\Middleware\EnsureActiveUser;
 use App\Models\Category;
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\User;
 use App\Models\Warehouse;
@@ -45,6 +47,12 @@ Route::bind('warehouse', function (string $value): Warehouse {
     return Warehouse::findOrFail($value);
 });
 
+Route::bind('order', function (string $value): Order {
+    abort_unless(filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) !== false, 404);
+
+    return Order::findOrFail($value);
+});
+
 Route::prefix('v1')->name('api.v1.')->group(function (): void {
     Route::get('health', HealthController::class)->name('health');
     Route::post('auth/register', [AuthController::class, 'register'])->middleware('throttle:registration')->name('auth.register');
@@ -66,6 +74,10 @@ Route::prefix('v1')->name('api.v1.')->group(function (): void {
             Route::get('balances', [InventoryController::class, 'balances'])->name('balances');
             Route::get('movements', [InventoryController::class, 'movements'])->name('movements');
         });
+        Route::apiResource('orders', OrderController::class)->only(['index', 'store', 'show']);
+        Route::post('orders/{order}/confirm', [OrderController::class, 'confirm'])->name('orders.confirm');
+        Route::post('orders/{order}/fulfill', [OrderController::class, 'fulfill'])->name('orders.fulfill');
+        Route::post('orders/{order}/cancel', [OrderController::class, 'cancel'])->name('orders.cancel');
         Route::get('users', [UserController::class, 'index'])->name('users.index');
         Route::get('users/{user}', [UserController::class, 'show'])->name('users.show');
         Route::patch('users/{user}', [UserController::class, 'update'])->name('users.update');

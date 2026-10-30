@@ -66,7 +66,7 @@ class WarehouseController extends Controller
             if ($exception->getCode() !== '23503') {
                 throw $exception;
             }
-            abort(409, 'Cannot delete a warehouse referenced by inventory data.');
+            abort(409, 'Cannot delete a warehouse referenced by inventory or order data.');
         }
 
         return response()->noContent();

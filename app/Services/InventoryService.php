@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Order;
 use App\Models\Product;
 use App\Models\StockBalance;
 use App\Models\StockMovement;
@@ -72,6 +73,90 @@ class InventoryService
         });
     }
 
+    /**
+     * Reserve validated lines within the order creation transaction. Products are
+     * returned while locked so OrderService snapshots the same catalog values.
+     *
+     * @param  list<array{product_id: int, quantity: int}>  $lines
+     * @return Collection<int, Product>
+     */
+    public function reserve(int $warehouseId, array $lines): Collection
+    {
+        $this->requireTransaction();
+        $lines = collect($lines)->sortBy('product_id')->values();
+        $products = $this->lockReservationProducts($lines->pluck('product_id')->all(), true);
+        $this->lockWarehouses(['warehouse_id' => $warehouseId]);
+        foreach ($lines as $line) {
+            $balance = $this->balance($line['product_id'], $warehouseId);
+            $this->ensureAvailable($balance, $line['quantity']);
+            $balance->reserved_quantity += $line['quantity'];
+            $balance->save();
+        }
+
+        return $products;
+    }
+
+    // OrderService must lock the order before calling either of these methods.
+    public function releaseReservation(Order $order): void
+    {
+        foreach ($this->reservationBalances($order, false) as [$balance, $quantity]) {
+            abort_if($balance->reserved_quantity < $quantity, 409, 'The order reservation is unavailable.');
+            $balance->reserved_quantity -= $quantity;
+            $balance->save();
+        }
+    }
+
+    public function fulfillReservation(User $actor, Order $order): void
+    {
+        foreach ($this->reservationBalances($order, true) as [$balance, $quantity]) {
+            abort_if($balance->reserved_quantity < $quantity, 409, 'The order reservation is unavailable.');
+            $balance->quantity -= $quantity;
+            $balance->reserved_quantity -= $quantity;
+            $balance->save();
+            $this->movement($actor, $balance, 'out', $quantity, orderId: $order->id);
+        }
+    }
+
+    /** @return list<array{StockBalance, int}> */
+    private function reservationBalances(Order $order, bool $requireActive): array
+    {
+        $this->requireTransaction();
+        $items = $order->items()->orderBy('product_id')->get();
+        $this->lockReservationProducts($items->pluck('product_id')->all(), $requireActive);
+        // Cancellation must remain possible after catalog deactivation.
+        if ($requireActive) {
+            $this->lockWarehouses(['warehouse_id' => $order->warehouse_id]);
+        } else {
+            Warehouse::whereKey($order->warehouse_id)->sharedLock()->firstOrFail();
+        }
+        $balances = [];
+        foreach ($items as $item) {
+            $balances[] = [$this->balance($item->product_id, $order->warehouse_id), $item->quantity];
+        }
+
+        return $balances;
+    }
+
+    /** @param list<int> $productIds
+     * @return Collection<int, Product>
+     */
+    private function lockReservationProducts(array $productIds, bool $requireActive): Collection
+    {
+        $products = Product::whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        if ($products->count() !== count($productIds) || ($requireActive && $products->contains(fn (Product $product): bool => ! $product->is_active))) {
+            throw ValidationException::withMessages(['items' => 'Every order line requires an active product.']);
+        }
+
+        return $products;
+    }
+
+    private function requireTransaction(): void
+    {
+        if (DB::transactionLevel() === 0) {
+            throw new \LogicException('Reservation changes require an enclosing order transaction.');
+        }
+    }
+
     private function lockProduct(int $productId, int $quantity): void
     {
         // Every writer takes this lock before reading or creating balances.
@@ -100,12 +185,12 @@ class InventoryService
     private function balance(int $productId, int $warehouseId): StockBalance
     {
         return StockBalance::where('product_id', $productId)->where('warehouse_id', $warehouseId)->lockForUpdate()->first()
-            ?? new StockBalance(['product_id' => $productId, 'warehouse_id' => $warehouseId, 'quantity' => 0]);
+            ?? new StockBalance(['product_id' => $productId, 'warehouse_id' => $warehouseId, 'quantity' => 0, 'reserved_quantity' => 0]);
     }
 
     private function ensureAvailable(StockBalance $balance, int $quantity): void
     {
-        abort_if($balance->quantity < $quantity, 409, 'Insufficient stock.');
+        abort_if($balance->quantity - $balance->reserved_quantity < $quantity, 409, 'Insufficient stock.');
     }
 
     private function ensureCapacity(StockBalance $balance, int $quantity): void
@@ -114,7 +199,7 @@ class InventoryService
         abort_if($quantity > PHP_INT_MAX - $balance->quantity, 409, 'Stock balance would exceed the maximum quantity.');
     }
 
-    private function movement(User $actor, StockBalance $balance, string $type, int $quantity, ?string $reference = null): StockMovement
+    private function movement(User $actor, StockBalance $balance, string $type, int $quantity, ?string $reference = null, ?int $orderId = null): StockMovement
     {
         return StockMovement::create([
             'product_id' => $balance->product_id,
@@ -122,6 +207,7 @@ class InventoryService
             'type' => $type,
             'quantity' => $quantity,
             'reference_id' => $reference,
+            'order_id' => $orderId,
             'created_by' => $actor->id,
         ]);
     }

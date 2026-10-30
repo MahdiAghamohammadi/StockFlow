@@ -17,6 +17,7 @@ class StockMovementResource extends JsonResource
             'quantity' => $this->quantity,
             'type' => $this->type,
             'reference_id' => $this->reference_id,
+            'order_id' => $this->order_id,
             'created_by' => $this->created_by,
             'product' => new ProductResource($this->whenLoaded('product')),
             'warehouse' => new WarehouseResource($this->whenLoaded('warehouse')),
