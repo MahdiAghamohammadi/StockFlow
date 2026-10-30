@@ -73,7 +73,7 @@ test('invalid credentials and inactive users return the same generic 401 message
     User::factory()->create(['email' => 'login@example.com', 'is_active' => ! $inactive]);
 
     $this->postJson('/api/v1/auth/login', compact('email', 'password'))
-        ->assertUnauthorized()->assertExactJson(['message' => 'The provided credentials are incorrect.']);
+        ->assertUnauthorized()->assertJsonPath('message', 'The provided credentials are incorrect.')->assertJsonStructure(['message', 'request_id']);
 
     $this->assertDatabaseCount('personal_access_tokens', 0);
 })->with([
